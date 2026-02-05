@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# nft-safe-apply
+# - Schedule rollback via at(1)
+# - Apply /etc/nftables.conf
+# - Print rollback job id
+# - Supports custom rollback minutes
+# - Optional dry-run (-n) performs syntax check only
+
+usage() {
+  cat <<'EOF'
+Usage:
+  nft-safe-apply <runtime_snapshot.nft> [rollback_minutes] [-n|--dry-run]
+
+Arguments:
+  runtime_snapshot.nft   Required. A runtime snapshot created by:
+                         nft list ruleset > /path/to/snapshot.nft
+  rollback_minutes       Optional. Minutes before automatic rollback. Default: 10
+Options:
+  -n, --dry-run          Only syntax-check /etc/nftables.conf (nft -c), do NOT apply.
+  -h, --help             Show this help.
+
+Examples:
+  sudo nft-safe-apply /root/nftables.runtime.2026-02-04_1101.nft
+  sudo nft-safe-apply /root/nftables.runtime.2026-02-04_1101.nft 15
+  sudo nft-safe-apply /root/nftables.runtime.2026-02-04_1101.nft 10 --dry-run
+EOF
+}
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+info(){ echo "INFO : $*"; }
+
+# --- root required ---
+if [[ "${EUID}" -ne 0 ]]; then
+  die "Please run as root: sudo nft-safe-apply ..."
+fi
+
+SNAP=""
+MINUTES="10"
+DRY_RUN="false"
+
+# --- parse args (simple but safe) ---
+# Accept forms:
+#   nft-safe-apply SNAP
+#   nft-safe-apply SNAP MINUTES
+#   nft-safe-apply SNAP MINUTES --dry-run
+#   nft-safe-apply SNAP --dry-run
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage; exit 0;;
+    -n|--dry-run)
+      DRY_RUN="true"; shift;;
+    *)
+      if [[ -z "$SNAP" ]]; then
+        SNAP="$1"; shift
+      elif [[ "$MINUTES" == "10" && "$1" =~ ^[0-9]+$ ]]; then
+        MINUTES="$1"; shift
+      else
+        die "Unknown argument: $1 (use --help)"
+      fi
+      ;;
+  esac
+done
+
+[[ -n "$SNAP" ]] || { usage; exit 1; }
+[[ -f "$SNAP" ]] || die "Snapshot file not found: $SNAP"
+
+# minutes validation
+if ! [[ "$MINUTES" =~ ^[0-9]+$ ]]; then
+  die "rollback_minutes must be a number (got: $MINUTES)"
+fi
+if [[ "$MINUTES" -lt 1 ]]; then
+  die "rollback_minutes must be >= 1"
+fi
+
+# --- atd must exist/running ---
+if ! command -v at >/dev/null 2>&1; then
+  die "'at' command not found. Install it: apt install at"
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  if ! systemctl is-active --quiet atd 2>/dev/null; then
+    info "atd is not active; enabling and starting atd..."
+    systemctl enable --now atd >/dev/null 2>&1 || die "Failed to start atd"
+  fi
+fi
+
+echo "== nft-safe-apply =="
+echo "Snapshot : $SNAP"
+echo "Rollback : ${MINUTES} minute(s) later (via at)"
+echo "Target   : /etc/nftables.conf"
+echo
+
+# --- syntax check first (always) ---
+info "Syntax checking /etc/nftables.conf (nft -c)..."
+nft -c -f /etc/nftables.conf
+
+if [[ "$DRY_RUN" == "true" ]]; then
+  echo
+  info "Dry-run enabled: syntax OK. No rollback scheduled, no apply executed."
+  exit 0
+fi
+
+# --- schedule rollback ---
+info "Scheduling rollback..."
+# Use absolute paths for safety; call nft directly (root context)
+AT_OUT="$(echo "nft -f '$SNAP'" | at -M now + "${MINUTES}" minutes 2>&1)" || die "Failed to schedule at job"
+echo "$AT_OUT"
+
+# Try parse job id (common at output: "job 12 at ...")
+JOB_ID="$(echo "$AT_OUT" | awk '{
+  for(i=1;i<=NF;i++){
+    if($i=="job" && (i+1)<=NF){ print $(i+1); exit }
+  }
+}')"
+if [[ -n "${JOB_ID:-}" ]]; then
+  echo "Rollback job id: $JOB_ID"
+else
+  echo "WARN: Could not parse rollback job id. Use 'atq' to confirm."
+fi
+echo
+
+# --- apply rules ---
+info "Applying /etc/nftables.conf..."
+nft -f /etc/nftables.conf
+
+echo
+echo "DONE."
+echo "Next:"
+echo "  1) Verify VPN → LAN → RDP"
+echo "  2) If OK, cancel rollback:"
+echo "     - List:   sudo atq"
+echo "     - Remove: sudo atrm <job_id>"
+

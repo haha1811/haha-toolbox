@@ -1,0 +1,115 @@
+.TH NFT-SAFE-CANCEL 1 "February 2026" "haha-toolbox" "System Administration Tools"
+.SH NAME
+nft-safe-cancel \- cancel scheduled nftables rollback at jobs
+
+.SH SYNOPSIS
+.B nft-safe-cancel
+.RI [ job_id ]
+.RI [ -a | --all ]
+.RI [ -l | --list ]
+.RI [ -n | --dry-run ]
+.RI [ -h | --help ]
+
+.SH DESCRIPTION
+.B nft-safe-cancel
+is used with
+.BR nft-safe-apply (1)
+to cancel a scheduled rollback job created by
+.BR at (1).
+
+After applying nftables rules safely, administrators should validate
+connectivity (VPN / SSH / RDP). If everything is OK, cancel the rollback job
+to prevent the system from reverting to an older runtime snapshot.
+
+.SH ARGUMENTS
+.TP
+.I job_id
+Optional.
+The at job id to remove (same id shown by
+.B nft-safe-apply
+or listed by
+.BR atq (1)).
+If omitted, the command may list jobs and/or require
+.B --all
+to remove multiple jobs safely (implementation dependent).
+
+.SH OPTIONS
+.TP
+.BR -l ", " --list
+List current at jobs (equivalent to running
+.B atq
+) and exit.
+
+.TP
+.BR -a ", " --all
+Remove all rollback-related at jobs.
+Use with caution.
+
+.TP
+.BR -n ", " --dry-run
+Do not remove anything.
+Print what would be removed.
+
+.TP
+.BR -h ", " --help
+Show usage information and exit.
+
+.SH WORKFLOW
+Typical safe workflow:
+
+.nf
+1. Save current runtime snapshot
+   nft list ruleset > /root/nftables.runtime.snapshot.nft
+
+2. Apply new rules safely (schedules rollback)
+   sudo nft-safe-apply /root/nftables.runtime.snapshot.nft 10
+
+3. Validate connectivity and services
+
+4. Cancel rollback if OK
+   sudo nft-safe-cancel --list
+   sudo nft-safe-cancel <job_id>
+.fi
+
+If connectivity is lost, do nothing and wait for rollback to execute.
+
+.SH REQUIREMENTS
+.TP
+Root privileges
+Removing at jobs generally requires root privileges,
+especially if they were scheduled by root.
+
+.TP
+at tools
+Requires
+.BR atq (1)
+and
+.BR atrm (1)
+to be available (package: \fBat\fR).
+
+.SH OUTPUT
+The command prints the detected job(s) and the action taken:
+
+.TP
+- List mode: scheduled job ids and times (via atq)
+- Cancel mode: the removed job id(s)
+- Dry-run: planned removals only
+
+.SH SAFETY NOTES
+.TP
+- Always validate network access before canceling rollback.
+- Avoid using \fB--all\fR on multi-admin systems unless you are sure.
+- Use \fB--dry-run\fR first if unsure.
+
+.SH SEE ALSO
+.BR nft-safe-apply (1),
+.BR at (1),
+.BR atq (1),
+.BR atrm (1),
+.BR nft (8),
+.BR nftables (8)
+
+.SH AUTHOR
+Written by 哈哈班長  
+Part of the haha-toolbox project.
+

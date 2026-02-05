@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  nft-safe-cancel <job_id>
+  nft-safe-cancel --list
+  nft-safe-cancel --all
+
+Description:
+  Cancel scheduled rollback jobs (at jobs) created for nft rollbacks.
+
+Options:
+  --list     List current at queue (atq)
+  --all      Remove all at jobs that contain "nft -f" in their at script (use with caution)
+  -h, --help Show this help
+
+Examples:
+  sudo nft-safe-cancel --list
+  sudo nft-safe-cancel 12
+  sudo nft-safe-cancel --all
+EOF
+}
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+info(){ echo "INFO : $*"; }
+
+# --- root required ---
+if [[ "${EUID}" -ne 0 ]]; then
+  die "Please run as root: sudo nft-safe-cancel ..."
+fi
+
+command -v atq >/dev/null 2>&1 || die "'atq' not found (install: apt install at)"
+command -v atrm >/dev/null 2>&1 || die "'atrm' not found (install: apt install at)"
+
+ARG="${1:-}"
+[[ -n "$ARG" ]] || { usage; exit 1; }
+
+case "$ARG" in
+  -h|--help)
+    usage; exit 0;;
+  --list)
+    atq; exit 0;;
+  --all)
+    info "Removing all at jobs containing 'nft -f'..."
+    # Only remove jobs whose at script includes "nft -f"
+    # Note: at -c requires root for full visibility
+    IDS="$(atq | awk '{print $1}')"
+    if [[ -z "${IDS}" ]]; then
+      info "No at jobs found."
+      exit 0
+    fi
+    removed=0
+    while read -r id; do
+      [[ -n "$id" ]] || continue
+      if at -c "$id" 2>/dev/null | grep -q "nft -f"; then
+        atrm "$id"
+        echo "Removed job: $id"
+        removed=$((removed+1))
+      fi
+    done <<< "$IDS"
+    info "Removed $removed job(s)."
+    exit 0
+    ;;
+  *)
+    # cancel single job id
+    if ! [[ "$ARG" =~ ^[0-9]+$ ]]; then
+      die "job_id must be a number (got: $ARG)"
+    fi
+    atrm "$ARG"
+    echo "Removed job: $ARG"
+    ;;
+esac
+

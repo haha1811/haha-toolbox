@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VERSION="0.1.0"
+
+usage() {
+  cat <<USAGE
+hello-sre - a tiny SRE helper
+
+Usage:
+  hello-sre [--help] [--version]
+
+USAGE
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  -v|--version) echo "$VERSION"; exit 0 ;;
+esac
+
+echo "hello-sre"
+echo "  user     : $(id -un)"
+echo "  host     : $(hostname)"
+echo "  time     : $(date -Is)"

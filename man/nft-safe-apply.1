@@ -1,0 +1,126 @@
+.TH NFT-SAFE-APPLY 1 "February 2026" "haha-toolbox" "System Administration Tools"
+.SH NAME
+nft-safe-apply \- safely apply nftables rules with automatic rollback
+
+.SH SYNOPSIS
+.B nft-safe-apply
+.RI <runtime_snapshot.nft> " [" rollback_minutes "] [" -n | --dry-run ]
+
+.SH DESCRIPTION
+.B nft-safe-apply
+is a safety wrapper for applying nftables rules.
+It schedules an automatic rollback using
+.BR at (1)
+before applying
+.BR /etc/nftables.conf .
+
+This prevents administrators from being locked out
+(e.g. VPN, SSH, RDP loss) due to incorrect firewall rules.
+
+The rollback restores a previously captured runtime ruleset.
+
+.SH ARGUMENTS
+.TP
+.I runtime_snapshot.nft
+Required.
+A runtime snapshot created by:
+
+.nf
+  nft list ruleset > /path/to/snapshot.nft
+.fi
+
+This snapshot will be used for automatic rollback.
+
+.TP
+.I rollback_minutes
+Optional.
+Minutes before the rollback is automatically executed.
+Default is 10 minutes.
+Must be a positive integer (>= 1).
+
+.SH OPTIONS
+.TP
+.BR -n ", " --dry-run
+Syntax-check only.
+Runs:
+
+.nf
+  nft -c -f /etc/nftables.conf
+.fi
+
+No rollback job is scheduled and no rules are applied.
+
+.TP
+.BR -h ", " --help
+Show usage information and exit.
+
+.SH WORKFLOW
+Typical usage flow:
+
+.nf
+1. Save current runtime ruleset
+   nft list ruleset > /root/nftables.runtime.snapshot.nft
+
+2. Apply new rules safely
+   sudo nft-safe-apply /root/nftables.runtime.snapshot.nft 10
+
+3. Verify connectivity (VPN / SSH / RDP)
+
+4. Cancel rollback if everything is OK
+   sudo atq
+   sudo atrm <job_id>
+.fi
+
+If connectivity is lost, the rollback will be executed automatically.
+
+.SH REQUIREMENTS
+.TP
+Root privileges
+This command must be executed as root.
+
+.TP
+at daemon
+The
+.B atd
+service must be installed and running.
+If not active,
+.B nft-safe-apply
+will attempt to start it automatically.
+
+.SH OUTPUT
+Upon execution, the command prints:
+
+.TP
+- Snapshot file path
+- Rollback delay
+- at job scheduling output
+- Rollback job ID (if detectable)
+
+Use
+.B atq
+to list scheduled rollback jobs.
+
+.SH SAFETY NOTES
+.TP
+- Always verify rules with
+  nft -c
+  before applying.
+- Avoid remote execution without rollback.
+- Do NOT edit runtime snapshots manually.
+
+.SH FILES
+.TP
+.I /etc/nftables.conf
+Target ruleset applied by this command.
+
+.SH SEE ALSO
+.BR nft (8),
+.BR nftables (8),
+.BR at (1),
+.BR atq (1),
+.BR atrm (1)
+
+.SH AUTHOR
+Written by 哈哈班長  
+Part of the haha-toolbox project.
+
